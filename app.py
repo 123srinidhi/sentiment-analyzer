@@ -1,34 +1,80 @@
 import streamlit as st
+import pandas as pd
 import joblib
-import tensorflow as tf
-from nltk.stem import PorterStemmer
+import re
 
-# Load models
-nb_model = joblib.load("model.pkl")
+# Load model
+model = joblib.load("model.pkl")
 vectorizer = joblib.load("vectorizer.pkl")
-nn_model = tf.keras.models.load_model("nn_model.h5")
 
-stemmer = PorterStemmer()
+# Load dataset
+df = pd.read_csv("Reviews.csv")
 
+# Take 500 reviews
+df = df[['Text', 'Score']].dropna().sample(500, random_state=42)
+
+# Convert rating → sentiment
+df = df[df['Score'] != 3]
+df['sentiment'] = df['Score'].apply(lambda x: 1 if x >= 4 else 0)
+
+# Preprocess
 def preprocess(text):
-    words = text.lower().split()
-    words = [stemmer.stem(w) for w in words]
-    return " ".join(words)
+    text = text.lower()
+    text = re.sub(r'[^a-zA-Z ]', '', text)
+    return text
 
-# UI
-st.title("🛒 Smart Sentiment Analyzer")
+df['clean'] = df['Text'].apply(preprocess)
 
-text = st.text_area("Enter product review:")
+# Predictions
+X = vectorizer.transform(df['clean'])
+y_true = df['sentiment']
+y_pred = model.predict(X)
 
-if st.button("Analyze"):
-    text = preprocess(text)
-    vec = vectorizer.transform([text])
+# Accuracy
+df['correct'] = (y_true == y_pred).astype(int)
+accuracy = df['correct'].mean() * 100
 
-    nb = nb_model.predict(vec)[0]
-    nn = nn_model.predict(vec.toarray())[0][0]
+# ---------------- UI ---------------- #
 
-    st.subheader("Results:")
-    st.write("Naive Bayes:", "Positive" if nb==1 else "Negative")
-    st.write("Neural Network:", "Positive" if nn>0.5 else "Negative")
+st.title("📊 Naive Bayes Dashboard")
 
-st.image("accuracy.png", caption="Model Accuracy Comparison")
+# ---------------- DATASET ANALYSIS ---------------- #
+
+st.header("🔹 Dataset Analysis (500 Reviews)")
+
+st.write("Average Accuracy:", round(accuracy, 2), "%")
+
+correct = df['correct'].sum()
+wrong = len(df) - correct
+
+st.bar_chart({
+    "Correct": correct,
+    "Wrong": wrong
+})
+
+# ---------------- SAMPLE ---------------- #
+
+st.subheader("📋 Sample Reviews")
+
+sample = pd.DataFrame({
+    "Review": df['Text'].head(10),
+    "Actual": y_true.head(10).map({1:"Positive",0:"Negative"}),
+    "Predicted": y_pred[:10]
+})
+
+sample['Predicted'] = sample['Predicted'].map({1:"Positive",0:"Negative"})
+
+st.dataframe(sample)
+
+# ---------------- USER INPUT ---------------- #
+
+st.header("🧠 Try Your Own Review")
+
+user_text = st.text_input("Enter review:")
+
+if user_text:
+    clean = preprocess(user_text)
+    vec = vectorizer.transform([clean])
+    pred = model.predict(vec)[0]
+
+    st.write("Prediction:", "Positive" if pred == 1 else "Negative")
